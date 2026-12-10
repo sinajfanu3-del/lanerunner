@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Lane Runner</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#000; touch-action:none; user-select:none; }
+  canvas { display:block; width:100vw; height:100vh; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W, H, laneW, playerY;
+
+function resize() {
+  canvas.width = innerWidth; canvas.height = innerHeight;
+  W = canvas.width; H = canvas.height;
+  laneW = Math.min(W / 3.6, 170);
+  playerY = H * 0.8;
+}
+addEventListener('resize', resize);
+resize();
+
+const laneX = l => W / 2 + (l - 1) * laneW;
+let best = Number(localStorage.getItem('best') || 0);
+let state;
+
+function reset() {
+  state = { lane:1, px:laneX(1), jumpVel:0, air:0, jumping:false,
+            obs:[], coins:[], frame:0, speed:6, dist:0, coinCount:0,
+            running:true, over:false };
+}
+reset(); state.running = false;
+
+const scoreOf = s => Math.floor(s.dist) + s.coinCount * 10;
+
+function jump() { if (!state.jumping) { state.jumping = true; state.jumpVel = -16; } }
+function move(d) { state.lane = Math.max(0, Math.min(2, state.lane + d)); }
+
+function gameOver() {
+  state.running = false; state.over = true;
+  const sc = scoreOf(state);
+  if (sc > best) { best = sc; localStorage.setItem('best', best); }
+}
+
+function update() {
+  const s = state;
+  if (!s.running) return;
+  s.frame++;
+  s.speed = 6 + s.frame / 1500;
+  s.dist += s.speed / 10;
+
+  if (s.frame % 60 === 0 && Math.random() < 0.75)
+    s.obs.push({ lane: Math.floor(Math.random() * 3), y: -100 });
+  if (s.frame % 40 === 0)
+    s.coins.push({ lane: Math.floor(Math.random() * 3), y: -50, got: false });
+
+  if (s.jumping) {
+    s.jumpVel += 0.9;
+    s.air += s.jumpVel;
+    if (s.air >= 0) { s.air = 0; s.jumping = false; s.jumpVel = 0; }
+  }
+
+  s.px += (laneX(s.lane) - s.px) * 0.25;
+
+  for (const o of s.obs) {
+    o.y += s.speed;
+    if (o.lane === s.lane && Math.abs(o.y - playerY) < 40 && s.air > -40) {
+      gameOver(); return;
+    }
+  }
+  s.obs = s.obs.filter(o => o.y < H + 100);
+
+  for (const c of s.coins) {
+    c.y += s.speed;
+    if (!c.got && c.lane === s.lane && Math.abs(c.y - playerY) < 40) {
+      c.got = true; s.coinCount++;
+    }
+  }
+  s.coins = s.coins.filter(c => !c.got && c.y < H + 100);
+}
+
+function draw() {
+  const s = state;
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#7ec8ff');
+  g.addColorStop(1, '#2b5d8a');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  // Track and lane dividers
+  ctx.fillStyle = '#3a3f4b';
+  ctx.fillRect(W / 2 - 1.5 * laneW, 0, 3 * laneW, H);
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 3;
+  for (let i = 1; i < 3; i++) {
+    const x = W / 2 - 1.5 * laneW + i * laneW;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+
+  // Obstacles
+  ctx.fillStyle = '#e0442f';
+  for (const o of s.obs) ctx.fillRect(laneX(o.lane) - laneW * 0.35, o.y - 40, laneW * 0.7, 80);
+
+  // Coins
+  ctx.fillStyle = '#ffd23f'; ctx.strokeStyle = '#b8860b'; ctx.lineWidth = 2;
+  for (const c of s.coins) {
+    ctx.beginPath(); ctx.arc(laneX(c.lane), c.y, 14, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+  }
+
+  // Player
+  const py = playerY + s.air;
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(s.px, playerY + 45, 30 - s.air * 0.08, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ff8c1a';
+  ctx.fillRect(s.px - 25, py - 60, 50, 90);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(s.px - 15, py - 45, 10, 10);
+  ctx.fillRect(s.px + 5, py - 45, 10, 10);
+
+  // HUD
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 26px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('Score: ' + scoreOf(s), 20, 40);
+  ctx.fillText('Coins: ' + s.coinCount, 20, 74);
+  ctx.textAlign = 'right';
+  ctx.fillText('Best: ' + best, W - 20, 40);
+
+  if (!s.running) {
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 40px sans-serif';
+    ctx.fillText(s.over ? 'GAME OVER' : 'LANE RUNNER', W / 2, H / 2 - 20);
+    ctx.font = '24px sans-serif';
+    ctx.fillText('Tap or press a key to ' + (s.over ? 'retry' : 'start'), W / 2, H / 2 + 25);
+  }
+}
+
+// Touch and mouse: swipe left/right to change lane, swipe up or tap to jump
+let sx = 0, sy = 0;
+canvas.addEventListener('pointerdown', e => { sx = e.clientX; sy = e.clientY; });
+canvas.addEventListener('pointerup', e => {
+  if (!state.running) { reset(); return; }
+  const dx = e.clientX - sx, dy = e.clientY - sy;
+  if (Math.abs(dx) < 25 && Math.abs(dy) < 25) { jump(); return; }
+  if (Math.abs(dx) > Math.abs(dy)) move(dx > 0 ? 1 : -1);
+  else if (dy < 0) jump();
+});
+
+// Keyboard for desktop testing
+addEventListener('keydown', e => {
+  if (!state.running) { reset(); return; }
+  if (e.key === 'ArrowLeft') move(-1);
+  else if (e.key === 'ArrowRight') move(1);
+  else if (e.key === 'ArrowUp' || e.key === ' ') jump();
+});
+
+function loop() { update(); draw(); requestAnimationFrame(loop); }
+loop();
+</script>
+</body>
+</html>
